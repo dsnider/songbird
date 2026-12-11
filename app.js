@@ -18,6 +18,7 @@ function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e
 const DIFF = { easy: { tol: 50, hold: .5, limit: 8 }, medium: { tol: 35, hold: .7, limit: 7 }, hard: { tol: 20, hold: .9, limit: 6 } };
 const center = () => (S.center == null ? 64 : S.center);
 const D = () => DIFF[S.diff] || DIFF.easy;
+const need = () => D().hold * (G.seq.length > 4 ? .55 : G.seq.length > 1 ? .8 : 1);
 
 // ---------- levels ----------
 const LEVELS = [
@@ -238,7 +239,7 @@ function finishNote(ok) {
     n.score = 100 - clamp(avg * .5, 0, 25) - clamp(((n.first || 0) - .5) * 6, 0, 25);
     chime(); burst(starPos(G.idx), 26);
   } else {
-    n.score = 45 * clamp(n.hold / d.hold, 0, 1);
+    n.score = 45 * clamp(n.hold / need(), 0, 1);
     oops();
   }
   G.idx++;
@@ -297,9 +298,12 @@ function update(dt) {
         n.hold += dt; n.err += c * dt; n.errT += dt;
         if (n.first == null) n.first = G.t;
         if (Math.random() < .35) sparkle(starPos(G.idx));
+      } else if (c <= d.tol * 1.6) {
+        n.hold += dt * .5; n.err += c * dt * .5; n.errT += dt * .5;   // close: counts at half speed
+        if (n.first == null) n.first = G.t;
       }
     }
-    if (n.hold >= d.hold) finishNote(true);
+    if (n.hold >= need()) finishNote(true);
     else if (G.t >= d.limit) finishNote(false);
   } else if (G.phase === 'between') {
     if (G.t > .35) setPhase('sing');
@@ -436,7 +440,7 @@ function drawStars(now) {
     else { ctx.fillStyle = 'rgba(255,255,255,.9)'; ctx.fill(); ctx.strokeStyle = 'rgba(255,255,255,1)'; }
     ctx.lineWidth = 2.5 * U; ctx.lineJoin = 'round'; ctx.stroke();
     if (cur) { // hold progress ring
-      const f = clamp(N.hold / d.hold, 0, 1), rr = r * 1.45;
+      const f = clamp(N.hold / need(), 0, 1), rr = r * 1.45;
       ctx.lineWidth = 5 * U; ctx.lineCap = 'round';
       ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.beginPath(); ctx.arc(p.x, p.y, rr, 0, 7); ctx.stroke();
       if (f > 0) { ctx.strokeStyle = '#3fae6a'; ctx.beginPath(); ctx.arc(p.x, p.y, rr, -Math.PI / 2, -Math.PI / 2 + f * Math.PI * 2); ctx.stroke(); }
