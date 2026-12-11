@@ -85,16 +85,25 @@ async function go(fn, forceCal) {
 }
 
 // ---------- audio ----------
-let ac = null, master = null, analyser = null, buf = null, micOn = false, micErr = '';
+let ac = null, master = null, analyser = null, buf = null, micOn = false, micErr = '', stream = null, rebuilt = 0;
+function session(type) { try { if (navigator.audioSession) navigator.audioSession.type = type; } catch (e) {} }
+function makeCtx() {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  ac = new AC();
+  const comp = ac.createDynamicsCompressor();
+  comp.threshold.value = -20; comp.knee.value = 10; comp.ratio.value = 4; comp.attack.value = .003; comp.release.value = .2;
+  master = ac.createGain(); master.gain.value = 1.8;
+  master.connect(comp); comp.connect(ac.destination);
+  ac.onstatechange = () => { if (ac.state === 'suspended' || ac.state === 'interrupted') ac.resume().catch(() => {}); };
+}
+// Call from every tap: wakes iOS audio, which only starts inside a user gesture.
 function audio() {
-  if (!ac) {
-    const AC = window.AudioContext || window.webkitAudioContext;
-    ac = new AC();
-    master = ac.createGain(); master.gain.value = .9; master.connect(ac.destination);
-  }
+  if (!ac) { session('play-and-record'); makeCtx(); }
   if (ac.state !== 'running') ac.resume().catch(() => {});
+  try { const b = ac.createBuffer(1, 1, ac.sampleRate), s = ac.createBufferSource(); s.buffer = b; s.connect(ac.destination); s.start(); } catch (e) {}
   return ac;
 }
+document.addEventListener('visibilitychange', () => { if (!document.hidden && ac && ac.state !== 'running') ac.resume().catch(() => {}); });
 async function startMic() {
   if (micOn) return true;
   const msg = $('#micMsg');
@@ -102,7 +111,12 @@ async function startMic() {
     msg.textContent = 'This browser can’t use the microphone here. Try Safari or Chrome.'; msg.hidden = false; return false;
   }
   try {
-    const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+    // Opening the mic on iPhone can change the audio hardware setup and leave an
+    // earlier audio context silent, so build a fresh one now that the mic is live.
+    const old = ac; makeCtx(); rebuilt++;
+    try { old && old.close(); } catch (e) {}
+    ac.resume().catch(() => {});
     const src = ac.createMediaStreamSource(stream);
     analyser = ac.createAnalyser(); analyser.fftSize = 2048;
     src.connect(analyser);
@@ -119,7 +133,7 @@ async function startMic() {
   }
 }
 
-function tone(m, t, dur, vol = .3) {
+function tone(m, t, dur, vol = .45) {
   const f = midiToFreq(m), g = ac.createGain();
   g.connect(master);
   g.gain.setValueAtTime(0, t);
@@ -213,7 +227,8 @@ function beginListen(lead) {
   G.listen = G.seq.map((m, i) => ({ m, s: t0 + i * (dur + gap), e: t0 + i * (dur + gap) + dur }));
   for (const L of G.listen) tone(L.m, L.s, dur);
   V.mutedUntil = performance.now() + (G.listen[n - 1].e - a.currentTime + .25) * 1000;
-  setPhase('listen'); bubble('Listen…');
+  setPhase('listen');
+  bubble(a.state === 'running' ? 'Listen…' : 'Tap “Hear it again”');
 }
 function finishNote(ok) {
   const n = G.notes[G.idx], d = D();
@@ -644,7 +659,7 @@ function syncSheet() {
   const ua = navigator.userAgent;
   $('#diag').textContent = [
     'Microphone: ' + (micOn ? 'on' : micErr ? 'blocked (' + micErr + ')' : 'not started yet'),
-    ac ? 'Sample rate: ' + ac.sampleRate + ' Hz' : '',
+    ac ? 'Sound: ' + ac.state + ' · ' + ac.sampleRate + ' Hz' + (navigator.audioSession ? ' · session ' + navigator.audioSession.type : '') + (rebuilt ? ' · rebuilt' : '') : 'Sound: not started yet',
     'My note: ' + (S.center == null ? 'not set' : letter(S.center) + (Math.floor(S.center / 12) - 1)),
     'Secure page: ' + (isSecureContext ? 'yes' : 'no'),
     /iPhone|iPad/.test(ua) ? 'Device: ' + (/iPad/.test(ua) ? 'iPad' : 'iPhone') : ''
@@ -659,6 +674,11 @@ $('#sheet').addEventListener('click', e => {
   S[k] = k === 'octave' ? +b.dataset.v : b.dataset.v; save(); syncSheet();
 });
 $('#recal').addEventListener('click', () => { $('#sheet').hidden = true; go(() => show('home'), true); });
+$('#testsnd').addEventListener('click', () => {
+  const a = audio(); const t = a.currentTime + .05;
+  [60, 64, 67, 72].forEach((m, i) => tone(m, t + i * .28, .26));
+  setTimeout(syncSheet, 300); setTimeout(syncSheet, 1500);
+});
 $('#reset').addEventListener('click', () => { S.best = {}; save(); $('#reset').textContent = 'Stars cleared'; setTimeout(() => $('#reset').textContent = 'Clear stars', 1500); });
 
 renderHome();
